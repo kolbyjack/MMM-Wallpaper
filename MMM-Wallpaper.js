@@ -211,7 +211,7 @@ Module.register("MMM-Wallpaper", {
     const image = slide.querySelector(".wallpaper");
     const origins = ["top left", "top right", "bottom left", "bottom right"];
     const origin = origins[Math.floor(Math.random() * origins.length)];
-    const duration = this.config.slideInterval > 0 ? this.config.slideInterval : 30000;
+    const duration = Math.min(Math.max(this.config.slideInterval, 1000), 60000);
 
     image.style.setProperty("--ken-burns-origin", origin);
     image.style.setProperty("--ken-burns-duration", `${duration}ms`);
