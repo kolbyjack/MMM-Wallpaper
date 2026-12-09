@@ -126,6 +126,19 @@ class ApodSource extends WallpaperSource {
   }
 }
 
+const BING_MARKETS = new Map([
+  ["de", ["de-DE"]],
+  ["en", ["en-US", "en-CA", "en-GB", "en-IN"]],
+  ["es", ["es-ES"]],
+  ["fr", ["fr-FR", "fr-CA"]],
+  ["it", ["it-IT"]],
+  ["ja", ["ja-JP"]],
+  ["ko", ["ko-KR"]],
+  ["no", ["no-NO"]],
+  ["pt", ["pt-BR"]],
+  ["zh", ["zh-CN"]],
+]);
+
 class BingSource extends WallpaperSource {
   static matches(source) {
     return source === "bing";
@@ -139,8 +152,25 @@ class BingSource extends WallpaperSource {
     this.suffix = `_${width}x${height}.jpg`;
   }
 
+  getMarket() {
+    const normalizeTag = tag => typeof tag === "string" ? tag.trim().toLowerCase().replaceAll("_", "-") : "";
+    const language = normalizeTag(globalThis.config?.language) || "en";
+    const locale = normalizeTag(globalThis.config?.locale);
+    const [languageCode] = language.split("-");
+    const marketLanguage = languageCode === "nb" || languageCode === "nn" ? "no" : languageCode;
+    const markets = BING_MARKETS.get(marketLanguage);
+    if (!markets) {
+      return "en-US";
+    }
+
+    return markets.find(market => market.toLowerCase() === language)
+      ?? markets.find(market => market.toLowerCase() === locale)
+      ?? markets[0];
+  }
+
   fetch() {
-    this.request({ url: `https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=${this.config.maximumEntries}` });
+    const market = this.getMarket();
+    this.request({ url: `https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=${this.config.maximumEntries}&mkt=${market}` });
   }
 
   processResponse(body) {
