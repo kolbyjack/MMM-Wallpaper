@@ -32,14 +32,19 @@ class WallpaperSource {
       params.headers["cache-control"] = "no-cache";
     }
 
-    fetch(params.url, params).then(response => response.text().then(body => {
+    return fetch(params.url, params).then(response => response.text().then(body => {
       const images = this.processResponse(body, response);
 
       if (Array.isArray(images) && images.length > 0) {
         this.cacheResult(images);
       }
-    }));
+    })).catch(error => {
+      console.error(`Wallpaper source request failed: ${error.message}`);
+      this.onRequestError(error);
+    });
   }
+
+  onRequestError() {}
 
   cacheResult(images) {
     if (Array.isArray(images) && (images.length > 0)) {
@@ -121,7 +126,24 @@ class ApodSource extends WallpaperSource {
   }
 }
 
+const BING_MARKETS = new Map([
+  ["de", ["de-DE"]],
+  ["en", ["en-US", "en-CA", "en-GB", "en-IN"]],
+  ["es", ["es-ES"]],
+  ["fr", ["fr-FR", "fr-CA"]],
+  ["it", ["it-IT"]],
+  ["ja", ["ja-JP"]],
+  ["ko", ["ko-KR"]],
+  ["no", ["no-NO"]],
+  ["pt", ["pt-BR"]],
+  ["zh", ["zh-CN"]],
+]);
+
 class BingSource extends WallpaperSource {
+  static matches(source) {
+    return source === "bing";
+  }
+
   constructor(module, config, id) {
     super(module, config, id);
 
@@ -130,12 +152,25 @@ class BingSource extends WallpaperSource {
     this.suffix = `_${width}x${height}.jpg`;
   }
 
-  static matches(source) {
-    return source === "bing";
+  getMarket() {
+    const normalizeTag = tag => typeof tag === "string" ? tag.trim().toLowerCase().replaceAll("_", "-") : "";
+    const language = normalizeTag(globalThis.config?.language) || "en";
+    const locale = normalizeTag(globalThis.config?.locale);
+    const [languageCode] = language.split("-");
+    const marketLanguage = languageCode === "nb" || languageCode === "nn" ? "no" : languageCode;
+    const markets = BING_MARKETS.get(marketLanguage);
+    if (!markets) {
+      return "en-US";
+    }
+
+    return markets.find(market => market.toLowerCase() === language)
+      ?? markets.find(market => market.toLowerCase() === locale)
+      ?? markets[0];
   }
 
   fetch() {
-    this.request({ url: `https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=${this.config.maximumEntries}` });
+    const market = this.getMarket();
+    this.request({ url: `https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=${this.config.maximumEntries}&mkt=${market}` });
   }
 
   processResponse(body) {
@@ -259,14 +294,14 @@ class DirectUrlSource extends WallpaperSource {
 }
 
 class FireTvSource extends WallpaperSource {
+  static matches(source) {
+    return source === "firetv";
+  }
+
   constructor(module, config, id) {
     super(module, config, id);
 
     this.images = JSON.parse(fs.readFileSync(`${__dirname}/firetv.json`)).images;
-  }
-
-  static matches(source) {
-    return source === "firetv";
   }
 
   fetch() {
@@ -470,14 +505,14 @@ class JsonSource extends WallpaperSource {
 }
 
 class LightroomSource extends WallpaperSource {
+  static matches(source) {
+    return source.startsWith("lightroom:");
+  }
+
   constructor(module, config, id) {
     super(module, config, id);
 
     this.url = `https://${config.source.substring(10).trim()}`;
-  }
-
-  static matches(source) {
-    return source.startsWith("lightroom:");
   }
 
   fetch() {
@@ -522,14 +557,29 @@ class LocalSource extends WallpaperSource {
   constructor(module, config, id) {
     super(module, config, id);
 
-    this.sourcePath = config.source.substring(6).trim();
-    this.requestHandler = express.static(this.sourcePath);
+    this.sourcePaths = config.source.substring(6).split(";").map(sourcePath => sourcePath.trim()).filter(sourcePath => sourcePath.length > 0);
+    this.staticHandlers = this.sourcePaths.map(sourcePath => express.static(sourcePath));
+    this.requestHandler = (request, response, next) => {
+      const parts = request.url.split("/");
+      const sourceIndex = Number.parseInt(parts[1], 10);
+
+      if (!Number.isInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= this.staticHandlers.length) {
+        return next();
+      }
+
+      const originalUrl = request.url;
+      request.url = `/${parts.slice(2).join("/")}`;
+      return this.staticHandlers[sourceIndex](request, response, error => {
+        request.url = originalUrl;
+        next(error);
+      });
+    };
   }
 
   fetch() {
-    const fileMatcher = /\.(?:a?png|avif|gif|p?jpe?g|jfif|pjp|svg|webp|bmp)$/;
+    const fileMatcher = /\.(?:a?png|avif|gif|p?jpe?g|jfif|pjp|svg|webp|bmp)$/i;
 
-    const getFiles = async (dir, prefix) => {
+    const getFiles = async (dir, dirIndex, prefix) => {
       const dirents = await fs.promises.readdir(dir, { withFileTypes: true });
       let images = [];
 
@@ -537,29 +587,35 @@ class LocalSource extends WallpaperSource {
         const entpath = path.resolve(dir, dirent.name);
 
         if (dirent.isDirectory() && this.config.recurseLocalDirectories) {
-          images = images.concat(await getFiles(entpath, `${prefix}${dirent.name}/`));
+          images = images.concat(await getFiles(entpath, dirIndex, `${prefix}${dirent.name}/`));
         } else if (dirent.isFile() && dirent.name.toLowerCase().match(fileMatcher) !== null) {
-          images.push({ url: `${prefix}${dirent.name}`, caption: entpath });
+          images.push({ url: `${dirIndex}/${prefix}${dirent.name}`, caption: entpath });
         }
       }
       return images;
     };
 
-    getFiles(this.sourcePath, "/").then(images => {
-      this.cacheResult(this.config.shuffle ? this.shuffle(images) : images);
-    });
+    Promise.all(this.sourcePaths.map((sourcePath, dirIndex) => getFiles(sourcePath, dirIndex, "").catch(error => {
+      console.error(`Failed to read local wallpaper directory ${sourcePath}: ${error.message}`);
+      return [];
+    })))
+      .then(results => {
+        const images = results.flat();
+        this.cacheResult(this.config.shuffle ? this.shuffle(images) : images);
+      })
+      .catch(error => console.error(`Failed to load local wallpaper directories: ${error.message}`));
   }
 }
 
 class MetMuseumSource extends WallpaperSource {
+  static matches(source) {
+    return source.startsWith("metmuseum:");
+  }
+
   constructor(module, config, id) {
     super(module, config, id);
 
     this.searchArgs = config.source.substring(10).split(",");
-  }
-
-  static matches(source) {
-    return source.startsWith("metmuseum:");
   }
 
   fetch() {
@@ -603,14 +659,14 @@ class MetMuseumSource extends WallpaperSource {
 }
 
 class NasaSource extends WallpaperSource {
+  static matches(source) {
+    return source.startsWith("nasa:");
+  }
+
   constructor(module, config, id) {
     super(module, config, id);
 
     this.searchTerm = config.source.split(":")[1];
-  }
-
-  static matches(source) {
-    return source.startsWith("nasa:");
   }
 
   fetch() {
@@ -745,8 +801,9 @@ class SynologyMomentsSource extends WallpaperSource {
     }
 
     if (this.state === "create_session") {
-      if ("set-cookie" in response.headers) {
-        this.sessionCookie = response.headers["set-cookie"][0].split(";")[0];
+      const cookies = response.headers.getSetCookie();
+      if (cookies.length > 0) {
+        this.sessionCookie = cookies[0].split(";", 1)[0];
         this.state = "browse_item";
         this.request({
           method: "POST",
@@ -757,12 +814,13 @@ class SynologyMomentsSource extends WallpaperSource {
             "x-syno-sharing": this.album
           }
         });
+      } else {
+        console.error("Synology Moments response did not include a session cookie");
       }
       return [];
     }
-    const data = JSON.parse(body);
 
-    return data.data.list.map(item => {
+    return JSON.parse(body).data.list.map(item => {
       this.imageMap[`/${item.id}`] = `${this.apiPath}?id=${item.id}&cache_key=${item.additional.thumbnail.cache_key}&type="unit"&size="xl"&api="SYNO.Photo.Thumbnail"&method="get"&version=1&_sharing_id="${this.album}"&passphrase="${this.album}"`;
       return { url: item.id };
     });

@@ -11,6 +11,7 @@ Module.register("MMM-Wallpaper", {
     orientation: "auto",
     caption: true,
     crossfade: true,
+    kenBurnsEffect: false,
     maxWidth: Number.MAX_SAFE_INTEGER,
     maxHeight: Number.MAX_SAFE_INTEGER,
     nsfw: true,
@@ -33,14 +34,15 @@ Module.register("MMM-Wallpaper", {
     unsplashPhotoID: false,
   },
 
-  getStyles: function() {
+  getStyles() {
     return ["MMM-Wallpaper.css"];
   },
 
-  start: function() {
-    var self = this;
+  start() {
+    const self = this;
 
     self.loadNextImageTimer = null;
+    self.slideTransitionTimer = null;
     self.imageIndex = -1;
     self.forceImageRefresh = false;
 
@@ -49,11 +51,6 @@ Module.register("MMM-Wallpaper", {
 
     self.content = document.createElement("div");
     self.wrapper.appendChild(self.content);
-
-    self.title = document.createElement("div");
-    self.title.className = "title";
-    self.content.appendChild(self.title);
-    self.setCaptionPosition();
 
     if (self.config.fadeEdges) {
       self.topGradient = document.createElement("div");
@@ -73,15 +70,15 @@ Module.register("MMM-Wallpaper", {
       self.content.style.height = self.config.height;
     }
 
-    self.imageElement = null;
-    self.nextImageElement = null;
+    self.currentSlide = null;
+    self.nextSlide = null;
 
     self.getData();
     self.updateTimer = setInterval(() => self.getData(), self.config.updateInterval);
   },
 
-  notificationReceived: function(notification, payload, sender) {
-    var self = this;
+  notificationReceived(notification, payload, sender) {
+    const self = this;
 
     if (notification === "MODULE_DOM_CREATED" && self.config.userPresenceAction === "show") {
       self.hide();
@@ -102,7 +99,7 @@ Module.register("MMM-Wallpaper", {
         Object.assign(self.config, payload);
       }
 
-      self.setCaptionPosition();
+      self.content.querySelectorAll(".title").forEach(caption => self.setCaptionPosition(caption));
       clearInterval(self.updateTimer);
       self.getData();
       self.updateTimer = setInterval(() => self.getData(), self.config.updateInterval);
@@ -118,8 +115,8 @@ Module.register("MMM-Wallpaper", {
     }
   },
 
-  socketNotificationReceived: function(notification, payload) {
-    var self = this;
+  socketNotificationReceived(notification, payload) {
+    const self = this;
 
     if (notification === "WALLPAPERS") {
       var isCurrentUnsplashQuery = payload.source !== "unsplash" || payload.unsplashQuery === self.config.unsplashQuery;
@@ -134,76 +131,151 @@ Module.register("MMM-Wallpaper", {
         if (self.forceImageRefresh && self.images.length > 0) {
           self.forceImageRefresh = false;
           self.loadNextImage();
-        } else if (self.imageElement === null && self.images.length > 0) {
+        } else if (self.currentSlide === null && self.images.length > 0) {
           self.loadNextImage();
         }
       }
     }
   },
 
-  getData: function() {
-    var self = this;
-    var config = Object.assign({}, self.config);
+  notificationAppliesToUs(payload) {
+    const self = this;
+
+    if (payload.orientation !== self.getOrientation()) {
+      return false;
+    }
+
+    if (payload.source === self.config.source) {
+      return true;
+    }
+
+    if (Array.isArray(self.config.source)) {
+      for (let source of self.config.source) {
+        if ((payload.source === source) || ((typeof(source) === "object") && (payload.source === source.source))) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  },
+
+  getData() {
+    const self = this;
+    let config = Object.assign({}, self.config);
+
+    if (Array.isArray(config.source)) {
+      config.source = config.source[Math.floor(Math.random() * config.source.length)];
+    }
+
+    if ((config.source !== null) && (typeof(config.source) === "object") && (!Array.isArray(config.source))) {
+      const source = config.source;
+      delete config.source;
+      Object.assign(config, source);
+    }
 
     config.orientation = self.getOrientation();
     self.sendSocketNotification("FETCH_WALLPAPERS", config);
   },
 
-  getOrientation: function() {
-    var self = this;
+  getOrientation() {
+    const self = this;
 
     if (self.config.orientation === "auto") {
-      var viewport = self.getViewport();
+      const viewport = self.getViewport();
       return (viewport.width < viewport.height) ? "vertical" : "horizontal";
     }
 
     return self.config.orientation;
   },
 
-  onImageLoaded: function(imageData, element) {
-    var self = this;
+  onImageLoaded(imageData, element) {
+    const self = this;
 
     return () => {
+      if (self.nextSlide !== element) {
+        return;
+      }
+
       self.resetLoadImageTimer();
 
-      element.className = `wallpaper ${self.config.crossfade ? "crossfade-image" : ""}`;
+      const previousSlide = self.currentSlide;
+      if (self.config.kenBurnsEffect) {
+        self.applyKenBurns(element);
+      }
+      element.className = `wallpaper-slide ${self.config.crossfade ? "crossfade-slide" : ""}`;
       element.style.opacity = 1;
-      self.title.style.display = "none";
 
-      setTimeout(() => {
-        var caption = imageData.caption;
-        if (self.config.caption && caption) {
-          self.title.innerHTML = caption;
-          self.title.style.display = "initial";
-        }
-
-        if (self.imageElement !== null) {
-          self.content.removeChild(self.imageElement);
-        }
-        self.imageElement = self.nextImageElement;
-        self.nextImageElement = null;
-      }, self.config.crossfade ? 1000 : 0);
+      if (previousSlide === null) {
+        self.currentSlide = element;
+        self.nextSlide = null;
+      } else if (self.config.crossfade) {
+        previousSlide.style.opacity = 0;
+        self.slideTransitionTimer = setTimeout(() => self.promoteSlide(previousSlide, element), 1000);
+      } else {
+        self.promoteSlide(previousSlide, element);
+      }
     };
   },
 
-  createImage: function(imageData) {
-    var self = this;
-    var img = document.createElement("img");
+  promoteSlide(previousSlide, nextSlide) {
+    const self = this;
 
-    img.style.filter = self.config.filter;
-    img.style["object-fit"] = self.config.size;
-    img.style.opacity = 0;
-    img.onload = self.onImageLoaded(imageData, img);
-    img.src = self.getImageUrl(imageData);
+    if (self.nextSlide !== nextSlide) {
+      return;
+    }
 
-    return img;
+    if (previousSlide && previousSlide.parentNode === self.content) {
+      self.content.removeChild(previousSlide);
+    }
+
+    self.currentSlide = nextSlide;
+    self.nextSlide = null;
+    self.slideTransitionTimer = null;
   },
 
-  getDom: function() {
+  applyKenBurns(slide) {
+    const image = slide.querySelector(".wallpaper");
+    const origins = ["top left", "top right", "bottom left", "bottom right"];
+    const origin = origins[Math.floor(Math.random() * origins.length)];
+    const duration = Math.min(Math.max(this.config.slideInterval, 1000), 60000);
+
+    image.style.setProperty("--ken-burns-origin", origin);
+    image.style.setProperty("--ken-burns-duration", `${duration}ms`);
+    image.classList.add("ken-burns-image");
+    image.classList.add(Math.random() < 0.5 ? "ken-burns-zoom-in" : "ken-burns-zoom-out");
+  },
+
+  createSlide(imageData) {
+    const self = this;
+    const slide = document.createElement("div");
+    slide.className = "wallpaper-slide crossfade-slide";
+    slide.style.opacity = 0;
+
+    const img = document.createElement("img");
+    img.className = "wallpaper";
+    img.style.filter = self.config.filter;
+    img.style["object-fit"] = self.config.size;
+    img.onload = self.onImageLoaded(imageData, slide);
+    img.src = self.getImageUrl(imageData);
+    slide.appendChild(img);
+
+    if (self.config.caption && imageData.caption) {
+      const caption = document.createElement("div");
+      caption.className = "title";
+      caption.innerHTML = imageData.caption;
+      self.setCaptionPosition(caption);
+      slide.appendChild(caption);
+    }
+
+    return slide;
+  },
+
+  getDom() {
     return this.wrapper;
   },
 
-  setCaptionPosition: function() {
+  setCaptionPosition: function(caption) {
     var position = this.config.captionPosition || { bottom: "25px", right: "25px" };
     var sides = ["top", "right", "bottom", "left"];
 
@@ -214,7 +286,7 @@ Module.register("MMM-Wallpaper", {
       if (typeof value === "number") {
         value += "px";
       }
-      this.title.style[side] = typeof value === "string" ? value : "auto";
+      caption.style[side] = typeof value === "string" ? value : "auto";
     }
   },
 
@@ -229,13 +301,13 @@ Module.register("MMM-Wallpaper", {
     };
   },
 
-  getImageUrl: function(image) {
-    var viewport = this.getViewport();
-    var url = image.url;
+  getImageUrl(image) {
+    const viewport = this.getViewport();
+    let url = image.url;
 
     if ("variants" in image) {
-      for (var i in image.variants) {
-        var variant = image.variants[i];
+      for (const i in image.variants) {
+        const variant = image.variants[i];
 
         if (variant.width > this.config.maxWidth || variant.height > this.config.maxHeight) {
           break;
@@ -252,35 +324,50 @@ Module.register("MMM-Wallpaper", {
     return url;
   },
 
-  loadNextImage: function() {
+  loadNextImage() {
     this.loadImage((this.imageIndex + 1) % this.images.length);
   },
 
-  loadPreviousImage: function() {
+  loadPreviousImage() {
     this.loadImage((this.imageIndex - 1 + this.images.length) % this.images.length);
   },
 
-  loadImage: function(index) {
-    var self = this;
+  loadImage(index) {
+    const self = this;
 
     self.resetLoadImageTimer();
 
-    if (self.nextImageElement !== null) {
-      self.nextImageElement.onload = null;
-      self.content.removeChild(self.nextImageElement);
-      self.nextImageElement = null;
+    if (self.slideTransitionTimer !== null) {
+      clearTimeout(self.slideTransitionTimer);
+      self.slideTransitionTimer = null;
+    }
+
+    if (self.nextSlide !== null) {
+      const image = self.nextSlide.querySelector("img");
+      if (image.complete && image.naturalWidth > 0) {
+        if (self.currentSlide && self.currentSlide.parentNode === self.content) {
+          self.content.removeChild(self.currentSlide);
+        }
+        self.currentSlide = self.nextSlide;
+      } else {
+        image.onload = null;
+        if (self.nextSlide.parentNode === self.content) {
+          self.content.removeChild(self.nextSlide);
+        }
+      }
+      self.nextSlide = null;
     }
 
     self.imageIndex = index;
 
     const nextImageData = self.images[self.imageIndex];
     if (nextImageData !== null) {
-      self.nextImageElement = self.createImage(nextImageData);
-      self.content.insertBefore(self.nextImageElement, self.title);
+      self.nextSlide = self.createSlide(nextImageData);
+      self.content.insertBefore(self.nextSlide, self.content.firstChild);
     }
   },
 
-  resetLoadImageTimer: function() {
+  resetLoadImageTimer() {
     const self = this;
 
     if (self.config.slideInterval > 0) {

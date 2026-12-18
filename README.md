@@ -45,7 +45,7 @@ The following properties can be configured:
 
 |Option|Default|Description|
 |---|---|---|
-|`source`|`"bing"`|The image source to use.  See table below for supported sources.|
+|`source`|`"bing"`|The image source to use. See table below for supported sources. It can also be an array of sources, one of which is chosen at random for each update, or an object containing `source` and source-specific options.|
 |`caption`|`true`|Whether to display the image caption/attribution when available.|
 |`captionPosition`|`{ bottom: "25px", right: "25px" }`|CSS offsets for the caption/attribution. Set `top`, `right`, `bottom`, and/or `left`; the default places it in the bottom-right corner.|
 |`fadeEdges`|`false`|Whether to fade the top and bottom 10% of the image.|
@@ -55,6 +55,7 @@ The following properties can be configured:
 |`filter`|`"grayscale(0.5) brightness(0.5)"`|The CSS filter to apply to the images, to improve readability of other modules' text|
 |`orientation`|`"auto"`|The image orientation to retrieve. Choices are "vertical," "horizontal," and "auto." Used by the `pexels`, `bing`, and `unsplash` sources (`vertical` and `horizontal` map to Unsplash's `portrait` and `landscape`).|
 |`crossfade`|`true`|Whether to crossfade between images when loading a new wallpaper, or just replace the current image.|
+|`kenBurnsEffect`|`false`|Whether to slowly zoom in or out from a random corner while each wallpaper is displayed. The animation duration follows `slideInterval`, or 30 seconds when automatic slideshow timing is disabled.|
 |`maxWidth`|`MAX_SAFE_INTEGER`|Maximum width of selected variant (only supported for reddit & flickr sources).|
 |`maxHeight`|`MAX_SAFE_INTEGER`|Maximum height of selected variant (only supported for reddit & flickr sources).|
 |`nsfw`|`true`|Whether to allow 18+ images to be chosen (only supported for reddit sources).|
@@ -64,6 +65,51 @@ The following properties can be configured:
 |`fillRegion`|`true`|Whether to fill the region where the module is positioned, or to add a div in the normal flow of the page.  When set to `false`, the `width` and `height` properties may be set to restrict the size of the module.|
 |`width`|`"auto"`|Width of the content when `fillRegion` is `false`.|
 |`height`|`"auto"`|Height of the content when `fillRegion` is `false`.|
+
+### Grouping source configuration
+
+Use an object for `source` to keep a source and its source-specific options together. The object's properties are merged into the module configuration and override matching top-level properties.
+
+```javascript
+config: {
+  source: {
+    source: "flickr-api:publicPhotos",
+    flickrApiKey: "your-api-key",
+    flickrResultsPerPage: 100
+  }
+}
+```
+
+You can also set `source` to an array. The module chooses one at random each time it requests updated wallpapers:
+
+```javascript
+config: {
+  source: [
+    "bing",
+    "firetv",
+    "chromecast",
+    {
+      source: "local:D:\\pictures"
+    },
+    {
+      source: "flickr-api:publicPhotos",
+      flickrApiKey: "your-api-key",
+      flickrResultsPerPage: 100
+    }
+  ]
+}
+```
+
+An object can group options with an array as well:
+
+```javascript
+config: {
+  source: {
+    source: ["bing", "firetv"],
+    maximumEntries: 12
+  }
+}
+```
 
 |Source|Description|
 |---|---|
@@ -140,6 +186,8 @@ local:
 |Option|Default|Description|
 |---|---|---|
 |`"recurseLocalDirectories"`|`false`|Whether to recurse into subdirectories when looking for images.|
+
+You can specify multiple local directories by separating their paths with semicolons, for example `local:/path/to/photos;/path/to/favorites`. Images are loaded from each directory. Set `recurseLocalDirectories` to `true` to include images in their subdirectories.
 
 ## Notifications
 
