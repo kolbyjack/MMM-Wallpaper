@@ -26,6 +26,12 @@ Module.register("MMM-Wallpaper", {
     flickrDataCacheTime: 24 * 60 * 60 * 1000,
     flickrResultsPerPage: 500, // Flickr API is limited to 500 photos per page
     fadeEdges: false,
+    captionPosition: { bottom: "25px", right: "25px" },
+    unsplashAPIKey: "",
+    unsplashQuery: "",
+    unsplashCollectionIDs: false,
+    unsplashUserName: false,
+    unsplashPhotoID: false,
   },
 
   getStyles() {
@@ -38,6 +44,7 @@ Module.register("MMM-Wallpaper", {
     self.loadNextImageTimer = null;
     self.slideTransitionTimer = null;
     self.imageIndex = -1;
+    self.forceImageRefresh = false;
 
     self.wrapper = document.createElement("div");
     self.wrapper.className = "MMM-Wallpaper";
@@ -92,21 +99,41 @@ Module.register("MMM-Wallpaper", {
         Object.assign(self.config, payload);
       }
 
+      self.content.querySelectorAll(".title").forEach(caption => self.setCaptionPosition(caption));
       clearInterval(self.updateTimer);
       self.getData();
       self.updateTimer = setInterval(() => self.getData(), self.config.updateInterval);
+    } else if (notification === "UNSPLASH_QUERY" && self.config.source === "unsplash") {
+      if (typeof payload !== "string") {
+        console.error("MMM-Wallpaper: UNSPLASH_QUERY payload must be a string");
+        return;
+      }
+
+      self.config.unsplashQuery = payload;
+      self.forceImageRefresh = true;
+      self.getData();
     }
   },
 
   socketNotificationReceived(notification, payload) {
     const self = this;
 
-    if ((notification === "WALLPAPERS") && self.notificationAppliesToUs(payload)) {
-      self.images = payload.images.slice(0, self.config.maximumEntries);
-      self.imageIndex = self.imageIndex % (self.images.length || 1);
+    if (notification === "WALLPAPERS") {
+      var isCurrentUnsplashQuery = payload.source !== "unsplash" || payload.unsplashQuery === self.config.unsplashQuery;
+      if (payload.orientation === self.getOrientation() &&
+          isCurrentUnsplashQuery &&
+          ((Array.isArray(self.config.source) && self.config.source.includes(payload.source)) ||
+           (!Array.isArray(self.config.source) && self.config.source === payload.source)))
+      {
+        self.images = payload.images.slice(0, self.config.maximumEntries);
+        self.imageIndex = self.imageIndex % (self.images.length || 1);
 
-      if (self.currentSlide === null && self.images.length > 0) {
-        self.loadNextImage();
+        if (self.forceImageRefresh && self.images.length > 0) {
+          self.forceImageRefresh = false;
+          self.loadNextImage();
+        } else if (self.currentSlide === null && self.images.length > 0) {
+          self.loadNextImage();
+        }
       }
     }
   },
@@ -237,6 +264,7 @@ Module.register("MMM-Wallpaper", {
       const caption = document.createElement("div");
       caption.className = "title";
       caption.innerHTML = imageData.caption;
+      self.setCaptionPosition(caption);
       slide.appendChild(caption);
     }
 
@@ -247,10 +275,25 @@ Module.register("MMM-Wallpaper", {
     return this.wrapper;
   },
 
-  getViewport() {
-    const w = window;
-    const e = document.documentElement;
-    const g = document.body;
+  setCaptionPosition: function(caption) {
+    var position = this.config.captionPosition || { bottom: "25px", right: "25px" };
+    var sides = ["top", "right", "bottom", "left"];
+
+    for (var i = 0; i < sides.length; i++) {
+      var side = sides[i];
+      var value = Object.prototype.hasOwnProperty.call(position, side) ? position[side] : "auto";
+
+      if (typeof value === "number") {
+        value += "px";
+      }
+      caption.style[side] = typeof value === "string" ? value : "auto";
+    }
+  },
+
+  getViewport: function() {
+    var w = window;
+    var e = document.documentElement;
+    var g = document.body;
 
     return {
       width: w.innerWidth || e.clientWidth || g.clientWidth,
