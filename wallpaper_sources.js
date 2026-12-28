@@ -380,7 +380,7 @@ class ICloudSource extends WallpaperSource {
         const host = loc.hosts[Math.floor(Math.random() * loc.hosts.length)];
 
         for (const photo of this.photos) {
-          for (const derivative of Object.values(photo.derivatives)) {
+          for (const derivative of Object.values(photo.derivatives || {})) {
             if (derivative.checksum === checksum) {
               derivative.url = `${loc.scheme}://${host}${item.url_path}`;
             }
