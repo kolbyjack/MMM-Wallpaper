@@ -380,7 +380,7 @@ class ICloudSource extends WallpaperSource {
         const host = loc.hosts[Math.floor(Math.random() * loc.hosts.length)];
 
         for (const photo of this.photos) {
-          for (const derivative of Object.values(photo.derivatives)) {
+          for (const derivative of Object.values(photo.derivatives || {})) {
             if (derivative.checksum === checksum) {
               derivative.url = `${loc.scheme}://${host}${item.url_path}`;
             }
@@ -388,13 +388,22 @@ class ICloudSource extends WallpaperSource {
         }
       }
       images = this.photos.map(photo => {
-        const variants = Object.entries(photo.derivatives)
-          .filter(([key, d]) => +d.width > 0 && key !== "PosterFrame")
+        const variants = Object.entries(photo.derivatives || {})
+          .filter(([key, d]) => +d.width > 0 && d.url && key !== "PosterFrame")
           .map(([, d]) => ({ url: d.url, width: +d.width, height: +d.height }));
 
         variants.sort((a, b) => a.width * a.height - b.width * b.height);
-        return { url: variants[variants.length - 1].url, caption: photo.caption, variants };
-      });
+        if (variants.length === 0) return null;
+        const type = String(photo.mediaAssetType || photo.assetType || "").toLowerCase();
+        const poster = photo.derivatives && photo.derivatives.PosterFrame;
+        return {
+          url: variants[variants.length - 1].url,
+          caption: photo.caption,
+          variants,
+          mediaType: type.includes("video") ? "video" : undefined,
+          poster: poster && poster.url,
+        };
+      }).filter(image => image !== null);
     }
 
     return images;
