@@ -4,7 +4,7 @@
   "description": "A MagicMirror2 module to display wallpapers from various sources",
   "main": "MMM-Wallpaper.js",
   "scripts": {
-    "test": "node --test"
+    "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
     "type": "git",
