@@ -62,7 +62,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 // Exercise a complete photo -> video -> photo cycle, including source cleanup.
 test('mixed signed URLs play inline and advance at video end', async () => {
-  const { app, playlist } = player({ crossfade: false });
+  const { app, playlist } = player({ crossfade: false, videoLoop: false });
   playlist({ url: '/photo.jpg' }, { url: 'https://media.example/CLIP.MP4?token=example' }, { url: '/after.jpg' });
   app.nextSlide.querySelector('img').onload();
   app.loadNextImage();
@@ -83,13 +83,45 @@ test('mixed signed URLs play inline and advance at video end', async () => {
   assert.equal(video.onended, null);
 });
 
-test('videos have a separate playback limit instead of the photo interval', async () => {
-  const { app, playlist, timers, advance } = player({ crossfade: false, slideInterval: 100, videoMaxDuration: 5000 });
+test('play-once videos have a separate playback limit instead of the photo interval', async () => {
+  const { app, playlist, timers, advance } = player({ crossfade: false, videoLoop: false, slideInterval: 100, videoMaxDuration: 5000 });
   playlist({ url: '/clip.webm' }, { url: '/photo.jpg' });
   app.nextSlide.querySelector('video').onloadeddata(); await flush();
   assert.deepEqual([...timers.values()].map(t => t.delay), [5000]);
   advance(5000);
   assert.equal(app.imageIndex, 1);
+});
+
+test('videos loop by default for the photo interval, then advance and release the player', async () => {
+  const { app, playlist, timers, advance } = player({ crossfade: false, slideInterval: 60000, videoMaxDuration: 2000 });
+  playlist({ url: '/short.mp4' }, { url: '/photo.jpg' });
+  const video = app.nextSlide.querySelector('video');
+  assert.equal(video.loop, true);
+  video.onloadeddata(); await flush();
+  video.onended();
+  assert.equal(app.imageIndex, 0);
+  assert.equal(video.paused, false);
+  assert.deepEqual([...timers.values()].map(t => t.delay), [60000]);
+  advance(60000);
+  app.nextSlide.querySelector('img').onload();
+  assert.equal(app.imageIndex, 1);
+  assert.equal(video.paused, true);
+  assert.equal(video.src, '');
+});
+
+test('disabled slide timing keeps a video looping until manually advanced', async () => {
+  const { app, playlist, timers } = player({ crossfade: false, slideInterval: 0 });
+  playlist({ url: '/clip.mp4' }, { url: '/photo.jpg' });
+  const video = app.nextSlide.querySelector('video');
+  video.onloadeddata(); await flush();
+  assert.equal(video.loop, true);
+  assert.equal(timers.size, 0);
+  video.onended();
+  assert.equal(app.imageIndex, 0);
+  app.loadNextImage();
+  app.nextSlide.querySelector('img').onload();
+  assert.equal(app.imageIndex, 1);
+  assert.equal(video.paused, true);
 });
 
 test('autoplay rejection and decoder errors skip without blocking the playlist', async () => {
@@ -109,7 +141,7 @@ test('autoplay rejection and decoder errors skip without blocking the playlist',
 });
 
 test('late events and pending play promises cannot revive a discarded video', async () => {
-  const { app, playlist, advance } = player({ crossfade: false, mediaLoadTimeout: 2000 });
+  const { app, playlist, advance } = player({ crossfade: false, videoLoop: false, mediaLoadTimeout: 2000 });
   playlist({ url: '/slow.mp4' }, { url: '/photo.jpg' });
   const video = app.nextSlide.querySelector('video');
   let resolvePlay;

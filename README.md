@@ -51,7 +51,8 @@ The following properties can be configured:
 |`updateInterval`|`60 * 60 * 1000`|How often (in ms) to check the source for new wallpapers.|
 |`slideInterval`|`5 * 60 * 1000`|How often (in ms) to change images.|
 |`videoMuted`|`true`|Mute video wallpapers. Muted playback is recommended for browser autoplay; audible autoplay can be blocked by the browser.|
-|`videoMaxDuration`|`2 * 60 * 1000`|Maximum playback time (ms) per video, starting when playback begins. Videos advance on completion or this limit, whichever comes first. Set to `0` to wait for completion without a time limit.|
+|`videoLoop`|`true`|Repeat videos for the same `slideInterval` as photos. Set to `false` to play each video once and advance when it ends.|
+|`videoMaxDuration`|`2 * 60 * 1000`|When `videoLoop` is `false`, maximum playback time (ms) per video, starting when playback begins. Advance on completion or this limit, whichever comes first. Set to `0` to wait for completion without a time limit. Ignored when looping.|
 |`mediaLoadTimeout`|`20 * 1000`|Maximum time (ms) to load an image or start a video before trying the next item. Failed media are skipped after a short delay.|
 |`maximumEntries`|`10`|The maximum number of images to load from the source.|
 |`filter`|`"grayscale(0.5) brightness(0.5)"`|The CSS filter to apply to the images, to improve readability of other modules' text|
@@ -72,7 +73,7 @@ The following properties can be configured:
 
 Video URLs ending in `.mp4`, `.m4v`, `.mov`, `.webm`, or `.ogv` (including signed URLs with query strings) use an inline HTML video player. Sources can also mark an item with `mediaType: "video"` or a `video/*` MIME type when the URL has no extension. The iCloud source forwards its video asset type and poster image when available. Photos continue to use image elements, including animated image formats.
 
-Videos start muted by default, play once, and advance to the next wallpaper when they end. The image `slideInterval` does not cut short a playing video; `videoMaxDuration` provides a separate limit. Crossfades and the existing `.wallpaper` CSS class are retained. The previous video is paused and unloaded when its slide is removed. Ken Burns effects apply only to photos.
+Videos start muted and loop by default. Each video remains visible for the same `slideInterval` as a photo, measured from successful playback start, then advances to the next wallpaper. With `slideInterval: 0`, a looping video remains until manually advanced, just like a photo. To play a clip only once instead, set `videoLoop: false`; it then advances at the end or at `videoMaxDuration`. Crossfades and the existing `.wallpaper` CSS class are retained. The previous video is paused and unloaded when its slide is removed. Ken Burns effects apply only to photos.
 
 The browser and device must support the actual codec inside the file. MP4 with H.264 is a useful compatibility target; a `.mov` extension alone does not establish codec support. Unsupported or blocked media are skipped. Unlike Safari's video-in-`<img>` behavior, this player also works in browsers that require a `<video>` element for videos.
 

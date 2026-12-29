@@ -27,6 +27,7 @@ Module.register("MMM-Wallpaper", {
     flickrResultsPerPage: 500, // Flickr API is limited to 500 photos per page
     fadeEdges: false,
     videoMuted: true,
+    videoLoop: true,
     videoMaxDuration: 2 * 60 * 1000,
     mediaLoadTimeout: 20 * 1000,
   },
@@ -175,7 +176,7 @@ Module.register("MMM-Wallpaper", {
 
       element.wallpaperReady = true;
       const video = element.querySelector("video");
-      self.resetLoadImageTimer(video ? self.config.videoMaxDuration : self.config.slideInterval);
+      self.resetLoadImageTimer(video && !video.loop ? self.config.videoMaxDuration : self.config.slideInterval);
 
       const previousSlide = self.currentSlide;
       if (self.config.kenBurnsEffect && !video) {
@@ -269,7 +270,7 @@ Module.register("MMM-Wallpaper", {
       media.playsInline = true;
       media.setAttribute("playsinline", "");
       media.preload = "auto";
-      media.loop = false;
+      media.loop = self.config.videoLoop;
       if (imageData.poster) media.poster = imageData.poster;
       let starting = false;
       media.onloadeddata = () => {
@@ -283,7 +284,7 @@ Module.register("MMM-Wallpaper", {
         }).catch(() => self.onMediaError(slide));
       };
       media.onended = () => {
-        if (self.currentSlide === slide || self.nextSlide === slide) self.loadNextImage();
+        if (!media.loop && (self.currentSlide === slide || self.nextSlide === slide)) self.loadNextImage();
       };
     } else {
       media.onload = self.onImageLoaded(imageData, slide);
